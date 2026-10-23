@@ -88,12 +88,18 @@ const buildHttpqlForHosts = (
   denylist: string[],
 ): string => {
   const allowParts = allowlist.slice(0, 8).map((glob) => {
-    const clean = glob.replace(/^\*\./, "").replace(/\*/g, "");
-    return `req.host.cont:"${clean}"`;
+    if (glob.includes("*")) {
+      const clean = glob.replace(/^\*\./, "").replace(/\*/g, "");
+      return `req.host.cont:"${clean}"`;
+    }
+    return `req.host.eq:"${glob}"`;
   });
   const denyParts = denylist.slice(0, 5).map((glob) => {
-    const clean = glob.replace(/^\*\./, "").replace(/\*/g, "");
-    return ` AND NOT req.host.cont:"${clean}"`;
+    if (glob.includes("*")) {
+      const clean = glob.replace(/^\*\./, "").replace(/\*/g, "");
+      return ` AND req.host.ncont:"${clean}"`;
+    }
+    return ` AND req.host.ne:"${glob}"`;
   });
 
   if (allowParts.length === 0) {

@@ -34,6 +34,8 @@ const tokenInput = ref(props.config.intigritiToken);
 const usernameInput = ref(props.config.researcherUsername);
 const monitorTrafficInput = ref(props.config.monitorTraffic);
 const findingsViolationInput = ref(props.config.createFindingsOnViolation);
+const autoSyncEnabledInput = ref(props.config.autoSyncEnabled);
+const autoSyncIntervalInput = ref(props.config.autoSyncIntervalMinutes);
 
 watch(
   () => props.config,
@@ -42,6 +44,8 @@ watch(
     usernameInput.value = next.researcherUsername;
     monitorTrafficInput.value = next.monitorTraffic;
     findingsViolationInput.value = next.createFindingsOnViolation;
+    autoSyncEnabledInput.value = next.autoSyncEnabled;
+    autoSyncIntervalInput.value = next.autoSyncIntervalMinutes;
   },
 );
 
@@ -132,6 +136,8 @@ const handleSaveSettings = async () => {
     researcherUsername: usernameInput.value.trim(),
     monitorTraffic: monitorTrafficInput.value,
     createFindingsOnViolation: findingsViolationInput.value,
+    autoSyncEnabled: autoSyncEnabledInput.value,
+    autoSyncIntervalMinutes: autoSyncIntervalInput.value ?? 5,
   });
 
   if (result.kind === "Error") {
@@ -540,6 +546,32 @@ const handleImportIntigriti = async (idOrHandle: string) => {
             >
               Automatically create a Caido Finding when an in-scope request
               violates program RoE requirements
+
+              <div class="flex flex-wrap items-center gap-3 pt-1">
+                <div class="flex items-center gap-2">
+                  <Checkbox
+                    v-model="autoSyncEnabledInput"
+                    :binary="true"
+                    input-id="chk-auto-sync"
+                  />
+                  <label
+                    for="chk-auto-sync"
+                    class="text-xs text-surface-200 cursor-pointer"
+                  >
+                    Auto-sync active Intigriti program &amp; Caido Scope to
+                    alert if assets are pulled or program is suspended
+                  </label>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs text-surface-400">Interval (min):</span>
+                  <InputNumber
+                    v-model="autoSyncIntervalInput"
+                    :min="1"
+                    :max="120"
+                    class="w-20 text-xs"
+                  />
+                </div>
+              </div>
             </label>
           </div>
         </div>

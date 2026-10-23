@@ -27,6 +27,7 @@ import type {
   RequirementStatus,
   Result,
   ScopeAsset,
+  ScopeSyncReport,
   SecurityRequirementItem,
   TestingRequirements,
   TrafficStats,
@@ -39,6 +40,7 @@ export type {
   RequirementStatus,
   Result,
   ScopeAsset,
+  ScopeSyncReport,
   SecurityRequirementItem,
   TestingRequirements,
   TrafficStats,
@@ -228,6 +230,147 @@ const importIntigritiProgram = async (
   return { kind: "Ok", value: saved };
 };
 
+const syncIntigritiProfile = async (
+  sdk: SDK,
+  profileId?: string,
+): Promise<Result<ScopeSyncReport>> => {
+  const config = await getConfigStore(sdk);
+  const profiles = await getProfilesStore(sdk);
+  const targetId = profileId ?? config.activeProfileId;
+  if (targetId === undefined) {
+    return { kind: "Error", error: "No active program profile selected." };
+  }
+
+  const existing = profiles.find((p) => p.id === targetId);
+  if (existing === undefined) {
+    return { kind: "Error", error: "Program profile not found." };
+  }
+
+  if (existing.source !== "intigriti") {
+    return {
+      kind: "Error",
+      error: "Live API sync is only available for Intigriti API profiles.",
+    };
+  }
+
+  const fetchedRes = await fetchIntigritiProgramDetail(
+    config.intigritiToken,
+    existing.id,
+    config.researcherUsername,
+  );
+  if (fetchedRes.kind === "Error") {
+    return fetchedRes;
+  }
+
+  const fresh = fetchedRes.value;
+
+  const statusChanged =
+    existing.status.toLowerCase() !== fresh.status.toLowerCase()
+      ? { from: existing.status, to: fresh.status }
+      : undefined;
+
+  const lowerStatus = fresh.status.toLowerCase();
+  const isSuspendedOrClosed =
+    lowerStatus.includes("suspend") ||
+    lowerStatus.includes("close") ||
+    lowerStatus.includes("pause") ||
+    lowerStatus.includes("archive") ||
+    lowerStatus.includes("end");
+
+  const addedInScope = fresh.allowlist.filter(
+    (g) => !existing.allowlist.includes(g),
+  );
+  const removedInScope = existing.allowlist.filter(
+    (g) => !fresh.allowlist.includes(g),
+  );
+  const addedOutOfScope = fresh.denylist.filter(
+    (g) => !existing.denylist.includes(g),
+  );
+  const removedOutOfScope = existing.denylist.filter(
+    (g) => !fresh.denylist.includes(g),
+  );
+
+  const requirementsChanged =
+    existing.testingRequirements.requestHeader !==
+      fresh.testingRequirements.requestHeader ||
+    existing.testingRequirements.userAgent !==
+      fresh.testingRequirements.userAgent ||
+    existing.testingRequirements.automatedTooling !==
+      fresh.testingRequirements.automatedTooling ||
+    existing.testingRequirements.intigritiMe !==
+      fresh.testingRequirements.intigritiMe;
+
+  const hasChanges =
+    statusChanged !== undefined ||
+    addedInScope.length > 0 ||
+    removedInScope.length > 0 ||
+    addedOutOfScope.length > 0 ||
+    removedOutOfScope.length > 0 ||
+    requirementsChanged;
+
+  const mergedRequirements = fresh.requirements.map((freshReq) => {
+    const prevReq = existing.requirements.find((r) => r.id === freshReq.id);
+    return prevReq !== undefined
+      ? { ...freshReq, status: prevReq.status }
+      : freshReq;
+  });
+
+  const customRequirements = existing.requirements.filter((r) =>
+    r.id.startsWith("custom-"),
+  );
+
+  const mergedProfile: ProgramProfile = {
+    ...fresh,
+    requirements: [...mergedRequirements, ...customRequirements],
+    updatedAt: Date.now(),
+  };
+
+  await upsertProfileStore(sdk, mergedProfile);
+
+  const summaryParts: string[] = [];
+  if (statusChanged !== undefined) {
+    summaryParts.push(
+      `Status changed: ${statusChanged.from} -> ${statusChanged.to}`,
+    );
+  }
+  if (removedInScope.length > 0) {
+    summaryParts.push(`Pulled from scope: ${removedInScope.join(", ")}`);
+  }
+  if (addedOutOfScope.length > 0) {
+    summaryParts.push(`Added to Out-of-Scope: ${addedOutOfScope.join(", ")}`);
+  }
+  if (addedInScope.length > 0) {
+    summaryParts.push(`New In-Scope: ${addedInScope.join(", ")}`);
+  }
+  if (requirementsChanged) {
+    summaryParts.push("Testing requirements (Header/UA/RPS) updated");
+  }
+
+  const summary =
+    summaryParts.length > 0
+      ? summaryParts.join(" | ")
+      : `Up to date (${fresh.status})`;
+
+  return {
+    kind: "Ok",
+    value: {
+      profileId: mergedProfile.id,
+      profileName: mergedProfile.name,
+      checkedAt: Date.now(),
+      hasChanges,
+      statusChanged,
+      isSuspendedOrClosed,
+      addedInScope,
+      removedInScope,
+      addedOutOfScope,
+      removedOutOfScope,
+      requirementsChanged,
+      summary,
+      updatedProfile: mergedProfile,
+    },
+  };
+};
+
 const getTrafficStats = (): Result<TrafficStats> => {
   return { kind: "Ok", value: getTrafficStatsStore() };
 };
@@ -258,6 +401,7 @@ export type API = DefineAPI<{
   updateRequirementStatus: typeof updateRequirementStatus;
   listIntigritiPrograms: typeof listIntigritiPrograms;
   importIntigritiProgram: typeof importIntigritiProgram;
+  syncIntigritiProfile: typeof syncIntigritiProfile;
   getTrafficStats: typeof getTrafficStats;
   resetTrafficStats: typeof resetTrafficStats;
   resolveTemplateValue: typeof resolveTemplateValue;
@@ -274,6 +418,7 @@ export function init(sdk: SDK<API>) {
   sdk.api.register("updateRequirementStatus", updateRequirementStatus);
   sdk.api.register("listIntigritiPrograms", listIntigritiPrograms);
   sdk.api.register("importIntigritiProgram", importIntigritiProgram);
+  sdk.api.register("syncIntigritiProfile", syncIntigritiProfile);
   sdk.api.register("getTrafficStats", getTrafficStats);
   sdk.api.register("resetTrafficStats", resetTrafficStats);
   sdk.api.register("resolveTemplateValue", resolveTemplateValue);

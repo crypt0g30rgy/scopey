@@ -15,6 +15,8 @@ let cachedConfig: PluginConfig = {
   activeProfileId: undefined,
   monitorTraffic: true,
   createFindingsOnViolation: false,
+  autoSyncEnabled: true,
+  autoSyncIntervalMinutes: 5,
 };
 
 let cachedProfiles: ProgramProfile[] = [];
@@ -76,6 +78,15 @@ const ensureDb = async (sdk: SDK) => {
             typeof parsed.createFindingsOnViolation === "boolean"
               ? parsed.createFindingsOnViolation
               : false,
+          autoSyncEnabled:
+            typeof parsed.autoSyncEnabled === "boolean"
+              ? parsed.autoSyncEnabled
+              : true,
+          autoSyncIntervalMinutes:
+            typeof parsed.autoSyncIntervalMinutes === "number" &&
+            parsed.autoSyncIntervalMinutes >= 1
+              ? parsed.autoSyncIntervalMinutes
+              : 5,
         };
       } catch {
         cachedConfig = {
@@ -84,6 +95,8 @@ const ensureDb = async (sdk: SDK) => {
           activeProfileId: undefined,
           monitorTraffic: true,
           createFindingsOnViolation: false,
+          autoSyncEnabled: true,
+          autoSyncIntervalMinutes: 5,
         };
       }
     }

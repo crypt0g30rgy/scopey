@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import type { PluginConfig, ProgramProfile, TrafficStats } from "backend";
+import type {
+  PluginConfig,
+  ProgramProfile,
+  ScopeSyncReport,
+  TrafficStats,
+} from "backend";
 import Button from "primevue/button";
 import Card from "primevue/card";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
 import { ImportPanel } from "@/components/ImportPanel";
 import { ProfileDetailPanel } from "@/components/ProfileDetailPanel";
@@ -16,10 +21,14 @@ const config = ref<PluginConfig>({
   activeProfileId: undefined,
   monitorTraffic: true,
   createFindingsOnViolation: false,
+  autoSyncEnabled: true,
+  autoSyncIntervalMinutes: 5,
 });
 
 const profiles = ref<ProgramProfile[]>([]);
 const showImportView = ref(true);
+const lastSyncReport = ref<ScopeSyncReport | undefined>(undefined);
+const currentCaidoScopeName = ref<string | undefined>(undefined);
 
 const stats = ref<TrafficStats>({
   currentRps: 0,
@@ -109,21 +118,123 @@ const handleResetStats = async () => {
   }
 };
 
+const runProgramSync = async (isManual: boolean) => {
+  const current = activeProfile.value;
+  if (current === undefined || current.source !== "intigriti") {
+    return;
+  }
+
+  const res = await sdk.backend.syncIntigritiProfile(current.id);
+  if (res.kind === "Error") {
+    if (isManual) {
+      sdk.window.showToast(res.error, { variant: "error" });
+    }
+    return;
+  }
+
+  const report = res.value;
+  lastSyncReport.value = report;
+  handleProfileUpdated(report.updatedProfile);
+
+  if (report.hasChanges || report.isSuspendedOrClosed) {
+    const scopeName = `[Scopey] ${report.updatedProfile.name}`;
+    const existingScope = sdk.scopes
+      .getScopes()
+      .find(
+        (s) => s.name === scopeName || s.name === report.updatedProfile.name,
+      );
+    if (existingScope !== undefined) {
+      await sdk.scopes.updateScope(existingScope.id, {
+        name: scopeName,
+        allowlist: report.updatedProfile.allowlist,
+        denylist: report.updatedProfile.denylist,
+      });
+    }
+
+    const variant =
+      report.isSuspendedOrClosed ||
+      report.removedInScope.length > 0 ||
+      report.addedOutOfScope.length > 0
+        ? "warning"
+        : "info";
+
+    sdk.window.showToast(`[Scopey Sync] ${report.summary}`, { variant });
+  } else if (isManual) {
+    sdk.window.showToast(report.summary, { variant: "success" });
+  }
+};
+
 let statsTimer: ReturnType<typeof setInterval> | undefined = undefined;
+let syncTimer: ReturnType<typeof setInterval> | undefined = undefined;
+let scopeListener: { stop: () => void } | undefined = undefined;
+
+const setupSyncTimer = () => {
+  if (syncTimer !== undefined) {
+    clearInterval(syncTimer);
+    syncTimer = undefined;
+  }
+  if (!config.value.autoSyncEnabled) {
+    return;
+  }
+  const intervalMs =
+    Math.max(1, config.value.autoSyncIntervalMinutes) * 60 * 1000;
+  syncTimer = setInterval(() => {
+    void runProgramSync(false);
+  }, intervalMs);
+};
+
+watch(
+  () => [config.value.autoSyncEnabled, config.value.autoSyncIntervalMinutes],
+  () => {
+    setupSyncTimer();
+  },
+);
 
 onMounted(() => {
   void loadInitialData();
+  const activeCaidoScope = sdk.scopes.getCurrentScope();
+  currentCaidoScopeName.value = activeCaidoScope?.name;
+
+  scopeListener = sdk.scopes.onCurrentScopeChange((event) => {
+    const matchedScope = sdk.scopes
+      .getScopes()
+      .find((s) => s.id === event.scopeId);
+    currentCaidoScopeName.value = matchedScope?.name;
+    if (matchedScope !== undefined) {
+      const cleanName = matchedScope.name.replace(/^\[Scopey\]\s*/i, "");
+      const matchedProfile = profiles.value.find(
+        (p) =>
+          p.name.toLowerCase() === cleanName.toLowerCase() ||
+          p.handle.toLowerCase() === cleanName.toLowerCase(),
+      );
+      if (
+        matchedProfile !== undefined &&
+        matchedProfile.id !== config.value.activeProfileId
+      ) {
+        void handleSelectProfile(matchedProfile.id);
+      }
+    }
+  });
+
   statsTimer = setInterval(async () => {
     const res = await sdk.backend.getTrafficStats();
     if (res.kind === "Ok") {
       stats.value = res.value;
     }
   }, 2000);
+
+  setupSyncTimer();
 });
 
 onUnmounted(() => {
   if (statsTimer !== undefined) {
     clearInterval(statsTimer);
+  }
+  if (syncTimer !== undefined) {
+    clearInterval(syncTimer);
+  }
+  if (scopeListener !== undefined) {
+    scopeListener.stop();
   }
 });
 </script>
@@ -219,6 +330,32 @@ onUnmounted(() => {
         </div>
 
         <div
+          v-if="currentCaidoScopeName !== undefined"
+          class="p-2 rounded bg-surface-800 border border-surface-700 text-xs flex items-center justify-between gap-1"
+        >
+          <span class="text-surface-400">Caido Scope:</span>
+          <span class="font-mono text-surface-200 truncate">
+            {{ currentCaidoScopeName }}
+          </span>
+        </div>
+
+        <div
+          v-if="
+            lastSyncReport !== undefined &&
+            (lastSyncReport.hasChanges || lastSyncReport.isSuspendedOrClosed)
+          "
+          class="p-2 rounded bg-surface-800 border border-surface-500 text-xs flex flex-col gap-1"
+        >
+          <div class="font-semibold text-surface-100 flex items-center gap-1">
+            <i class="fas fa-bell" />
+            <span>Scope / Program Change</span>
+          </div>
+          <span class="text-surface-300" :title="lastSyncReport.summary">
+            {{ lastSyncReport.summary }}
+          </span>
+        </div>
+
+        <div
           v-if="stats.lastViolation !== undefined"
           class="p-2 rounded bg-surface-800 border border-surface-600 text-xs flex flex-col gap-1"
         >
@@ -247,6 +384,7 @@ onUnmounted(() => {
         :stats="stats"
         @profile-updated="handleProfileUpdated"
         @stats-reset="handleResetStats"
+        @sync-requested="runProgramSync(true)"
       />
     </div>
   </div>

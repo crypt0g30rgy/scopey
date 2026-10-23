@@ -27,6 +27,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   profileUpdated: [profile: ProgramProfile];
   statsReset: [];
+  syncRequested: [];
 }>();
 
 const sdk = useSDK();
@@ -92,12 +93,18 @@ const researcherEmail = computed(() => {
 
 const buildScopeHttpql = (allowlist: string[], denylist: string[]): string => {
   const allowParts = allowlist.slice(0, 8).map((glob) => {
-    const clean = glob.replace(/^\*\./, "").replace(/\*/g, "");
-    return `req.host.cont:"${clean}"`;
+    if (glob.includes("*")) {
+      const clean = glob.replace(/^\*\./, "").replace(/\*/g, "");
+      return `req.host.cont:"${clean}"`;
+    }
+    return `req.host.eq:"${glob}"`;
   });
   const denyParts = denylist.slice(0, 5).map((glob) => {
-    const clean = glob.replace(/^\*\./, "").replace(/\*/g, "");
-    return ` AND NOT req.host.cont:"${clean}"`;
+    if (glob.includes("*")) {
+      const clean = glob.replace(/^\*\./, "").replace(/\*/g, "");
+      return ` AND req.host.ncont:"${clean}"`;
+    }
+    return ` AND req.host.ne:"${glob}"`;
   });
   if (allowParts.length === 0) {
     return "";
@@ -152,6 +159,85 @@ const handlePushScopeToCaido = async () => {
   }
 };
 
+const parseHeaderPair = (
+  rawHeader: string,
+  fallbackName: string,
+): { name: string; value: string } => {
+  const colonIdx = rawHeader.indexOf(":");
+  if (colonIdx !== -1) {
+    const name = rawHeader.slice(0, colonIdx).trim();
+    const value = rawHeader.slice(colonIdx + 1).trim();
+    return {
+      name: name !== "" ? name : fallbackName,
+      value,
+    };
+  }
+  return {
+    name: fallbackName,
+    value: rawHeader.trim(),
+  };
+};
+
+const upsertHeaderMatchReplaceRule = async (options: {
+  collectionId: string;
+  ruleName: string;
+  headerName: string;
+  headerValue: string;
+  operationKind: "OperationHeaderAdd" | "OperationHeaderUpdate";
+  query: string;
+}) => {
+  const section = {
+    kind: "SectionRequestHeader" as const,
+    operation: {
+      kind: options.operationKind,
+      matcher: {
+        kind: "MatcherName" as const,
+        name: options.headerName,
+      },
+      replacer: {
+        kind: "ReplacerTerm" as const,
+        term: options.headerValue,
+      },
+    },
+  };
+
+  const sources = [
+    "INTERCEPT" as const,
+    "REPLAY" as const,
+    "AUTOMATE" as const,
+  ];
+
+  const existingRule = sdk.matchReplace
+    .getRules()
+    .find(
+      (r) =>
+        r.collectionId === options.collectionId && r.name === options.ruleName,
+    );
+
+  if (existingRule !== undefined) {
+    const updated = await sdk.matchReplace.updateRule(existingRule.id, {
+      name: options.ruleName,
+      query: options.query,
+      section,
+      sources,
+    });
+    if (!updated.isEnabled) {
+      await sdk.matchReplace.toggleRule(updated.id, true);
+    }
+    return updated;
+  }
+
+  const created = await sdk.matchReplace.createRule({
+    name: options.ruleName,
+    query: options.query,
+    section,
+    collectionId: options.collectionId,
+    sources,
+  });
+  await sdk.matchReplace.toggleRule(created.id, true);
+  return created;
+};
+
 const handleApplyMatchReplace = async () => {
   const headerToApply = resolvedHeader.value.trim();
   const uaToApply = resolvedUserAgent.value.trim();
@@ -180,15 +266,14 @@ const handleApplyMatchReplace = async () => {
   let createdCount = 0;
 
   if (headerToApply !== "") {
-    await sdk.matchReplace.createRule({
-      name: `[${props.profile.handle}] Custom Header`,
-      isEnabled: true,
-      matchTerm: "",
-      replaceTerm: headerToApply,
-      isRegex: false,
-      query,
-      strategy: "REQUEST_HEADER",
+    const parsedHeader = parseHeaderPair(headerToApply, "X-Intigriti-Username");
+    await upsertHeaderMatchReplaceRule({
       collectionId: collection.id,
+      ruleName: `[${props.profile.handle}] Custom Header (${parsedHeader.name})`,
+      headerName: parsedHeader.name,
+      headerValue: parsedHeader.value,
+      operationKind: "OperationHeaderAdd",
+      query,
     });
     createdCount += 1;
     await sdk.backend.updateRequirementStatus(
@@ -199,15 +284,17 @@ const handleApplyMatchReplace = async () => {
   }
 
   if (uaToApply !== "") {
-    await sdk.matchReplace.createRule({
-      name: `[${props.profile.handle}] User-Agent`,
-      isEnabled: true,
-      matchTerm: "^User-Agent: (.*)$",
-      replaceTerm: `User-Agent: $1 ${uaToApply}`,
-      isRegex: true,
-      query,
-      strategy: "REQUEST_HEADER",
+    const parsedUa = uaToApply.toLowerCase().startsWith("user-agent:")
+      ? parseHeaderPair(uaToApply, "User-Agent")
+      : { name: "User-Agent", value: uaToApply };
+
+    await upsertHeaderMatchReplaceRule({
       collectionId: collection.id,
+      ruleName: `[${props.profile.handle}] User-Agent`,
+      headerName: parsedUa.name,
+      headerValue: parsedUa.value,
+      operationKind: "OperationHeaderUpdate",
+      query,
     });
     createdCount += 1;
     const updatedRes = await sdk.backend.updateRequirementStatus(
@@ -229,7 +316,7 @@ const handleApplyMatchReplace = async () => {
   }
 
   sdk.window.showToast(
-    `Created ${String(createdCount)} Match & Replace rule(s) in '${collectionName}'`,
+    `Enabled ${String(createdCount)} Match & Replace rule(s) in '${collectionName}'`,
     { variant: "success" },
   );
 };
@@ -458,6 +545,11 @@ const handleDeleteRequirement = async (reqId: string) => {
               }}
             </span>
             <span
+              class="text-xs px-2 py-0.5 rounded bg-surface-700 text-surface-200 font-mono"
+            >
+              Status: {{ profile.status }}
+            </span>
+            <span
               v-if="profile.testingRequirements.safeHarbour"
               class="text-xs px-2 py-0.5 rounded bg-surface-700 text-surface-200"
             >
@@ -484,6 +576,14 @@ const handleDeleteRequirement = async (reqId: string) => {
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <Button
+            v-if="profile.source === 'intigriti'"
+            label="Sync Program Now"
+            icon="fas fa-sync"
+            size="small"
+            severity="secondary"
+            @click="emit('syncRequested')"
+          />
           <Button
             label="Push Scope to Caido"
             icon="fas fa-crosshairs"

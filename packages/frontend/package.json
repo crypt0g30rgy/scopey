@@ -1,6 +1,6 @@
 {
   "name": "frontend",
-  "version": "0.0.0",
+  "version": "0.0.2",
   "type": "module",
   "scripts": {
     "typecheck": "vue-tsc --noEmit"
@@ -11,8 +11,8 @@
     "vue": "3.4.37"
   },
   "devDependencies": {
-    "@caido/sdk-backend": "^0.46.0",
-    "@caido/sdk-frontend": "^0.46.0",
+    "@caido/sdk-backend": "^0.58.3",
+    "@caido/sdk-frontend": "^0.58.3",
     "@codemirror/view": "6.28.1",
     "backend": "workspace:*",
     "vue-tsc": "2.0.29"

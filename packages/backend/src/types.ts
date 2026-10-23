@@ -65,6 +65,24 @@ export type PluginConfig = {
   activeProfileId: string | undefined;
   monitorTraffic: boolean;
   createFindingsOnViolation: boolean;
+  autoSyncEnabled: boolean;
+  autoSyncIntervalMinutes: number;
+};
+
+export type ScopeSyncReport = {
+  profileId: string;
+  profileName: string;
+  checkedAt: number;
+  hasChanges: boolean;
+  statusChanged: { from: string; to: string } | undefined;
+  isSuspendedOrClosed: boolean;
+  addedInScope: string[];
+  removedInScope: string[];
+  addedOutOfScope: string[];
+  removedOutOfScope: string[];
+  requirementsChanged: boolean;
+  summary: string;
+  updatedProfile: ProgramProfile;
 };
 
 export type TrafficStats = {

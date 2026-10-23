@@ -12,11 +12,11 @@ export default defineConfig({
   id,
   name: "Scopey",
   description: "Generate Caido scopes and enforce security testing requirements from Intigriti API or copy-paste",
-  version: "0.1.0",
+  version: "0.0.2",
   author: {
-    name: "Caido Labs Inc.",
-    email: "dev@caido.io",
-    url: "https://caido.io",
+    name: "crypt0g30rgy",
+    email: "crypt0g30rgy@gmail.com",
+    url: "https://github.com/crypt0g30rgy/scopey",
   },
   plugins: [
     {
