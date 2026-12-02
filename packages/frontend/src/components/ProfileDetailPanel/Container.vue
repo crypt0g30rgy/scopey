@@ -78,12 +78,63 @@ const interpolateValue = (raw: string | undefined): string => {
     .replace(/\{\s*intigriti[-_\s]?username\s*\}/gi, user);
 };
 
+const cleanRequirementValue = (
+  raw: string,
+  kind: "userAgent" | "header",
+): string => {
+  let text = raw.trim();
+  if (text === "") {
+    return "";
+  }
+
+  if (kind === "userAgent") {
+    text = text.replace(/^user-agent\s*:\s*/i, "").trim();
+
+    const quotedMatch =
+      text.match(/["'`]([^"'`]+)["'`]/) ??
+      text.match(
+        /(?:add|append|include|use|set)\s+([^\s"'`]+)\s+(?:to|in|as)\s+(?:your\s+|the\s+)?user[- ]?agent/i,
+      );
+
+    if (
+      quotedMatch !== null &&
+      quotedMatch[1] !== undefined &&
+      /\b(?:add|append|include|set|your|user[- ]?agent)\b/i.test(text)
+    ) {
+      return quotedMatch[1].trim();
+    }
+
+    return text
+      .replace(/^(?:please\s+)?(?:add|append|include|use|set)\s+/i, "")
+      .replace(/\s+(?:to|in|as)\s+(?:your\s+|the\s+)?user[- ]?agent.*$/i, "")
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
+  }
+
+  const quotedHeader = text.match(/["'`]([A-Za-z0-9_-]+\s*:\s*[^"'`]+)["'`]/);
+  if (quotedHeader !== null && quotedHeader[1] !== undefined) {
+    return quotedHeader[1].trim();
+  }
+
+  return text
+    .replace(/^(?:please\s+)?(?:add|append|include|use|set)\s+/i, "")
+    .replace(/\s+(?:to|in|on)\s+(?:your\s+|all\s+|every\s+)?requests?.*$/i, "")
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .trim();
+};
+
 const resolvedHeader = computed(() =>
-  interpolateValue(props.profile.testingRequirements.requestHeader),
+  cleanRequirementValue(
+    interpolateValue(props.profile.testingRequirements.requestHeader),
+    "header",
+  ),
 );
 
 const resolvedUserAgent = computed(() =>
-  interpolateValue(props.profile.testingRequirements.userAgent),
+  cleanRequirementValue(
+    interpolateValue(props.profile.testingRequirements.userAgent),
+    "userAgent",
+  ),
 );
 
 const researcherEmail = computed(() => {
@@ -238,6 +289,81 @@ const upsertHeaderMatchReplaceRule = async (options: {
   return created;
 };
 
+const upsertUserAgentAppendRule = async (options: {
+  collectionId: string;
+  ruleName: string;
+  uaToken: string;
+  query: string;
+}) => {
+  const isFullUaString = /^Mozilla\/\d/i.test(options.uaToken);
+
+  const section = isFullUaString
+    ? {
+        kind: "SectionRequestHeader" as const,
+        operation: {
+          kind: "OperationHeaderUpdate" as const,
+          matcher: {
+            kind: "MatcherName" as const,
+            name: "User-Agent",
+          },
+          replacer: {
+            kind: "ReplacerTerm" as const,
+            term: options.uaToken,
+          },
+        },
+      }
+    : {
+        kind: "SectionRequestHeader" as const,
+        operation: {
+          kind: "OperationHeaderRaw" as const,
+          matcher: {
+            kind: "MatcherRawRegex" as const,
+            regex: "^User-Agent:\\s*([^\\r\\n]*)$",
+          },
+          replacer: {
+            kind: "ReplacerTerm" as const,
+            term: `User-Agent: $1 ${options.uaToken}`,
+          },
+        },
+      };
+
+  const sources = [
+    "INTERCEPT" as const,
+    "REPLAY" as const,
+    "AUTOMATE" as const,
+  ];
+
+  const existingRule = sdk.matchReplace
+    .getRules()
+    .find(
+      (r) =>
+        r.collectionId === options.collectionId && r.name === options.ruleName,
+    );
+
+  if (existingRule !== undefined) {
+    const updated = await sdk.matchReplace.updateRule(existingRule.id, {
+      name: options.ruleName,
+      query: options.query,
+      section,
+      sources,
+    });
+    if (!updated.isEnabled) {
+      await sdk.matchReplace.toggleRule(updated.id, true);
+    }
+    return updated;
+  }
+
+  const created = await sdk.matchReplace.createRule({
+    name: options.ruleName,
+    query: options.query,
+    section,
+    collectionId: options.collectionId,
+    sources,
+  });
+  await sdk.matchReplace.toggleRule(created.id, true);
+  return created;
+};
+
 const handleApplyMatchReplace = async () => {
   const headerToApply = resolvedHeader.value.trim();
   const uaToApply = resolvedUserAgent.value.trim();
@@ -284,16 +410,10 @@ const handleApplyMatchReplace = async () => {
   }
 
   if (uaToApply !== "") {
-    const parsedUa = uaToApply.toLowerCase().startsWith("user-agent:")
-      ? parseHeaderPair(uaToApply, "User-Agent")
-      : { name: "User-Agent", value: uaToApply };
-
-    await upsertHeaderMatchReplaceRule({
+    await upsertUserAgentAppendRule({
       collectionId: collection.id,
       ruleName: `[${props.profile.handle}] User-Agent`,
-      headerName: parsedUa.name,
-      headerValue: parsedUa.value,
-      operationKind: "OperationHeaderUpdate",
+      uaToken: uaToApply,
       query,
     });
     createdCount += 1;

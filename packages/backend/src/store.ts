@@ -1,7 +1,10 @@
 import type { SDK } from "caido:plugin";
 import type { Request } from "caido:utils";
 
-import { interpolateResearcherVariables } from "./parser";
+import {
+  cleanRequirementToken,
+  interpolateResearcherVariables,
+} from "./parser";
 import type {
   PluginConfig,
   ProgramProfile,
@@ -330,9 +333,12 @@ export const inspectInterceptedRequest = async (
   }
 
   if (reqs.requestHeader !== undefined && reqs.requestHeader.trim() !== "") {
-    const resolvedHeader = interpolateResearcherVariables(
-      reqs.requestHeader,
-      cachedConfig.researcherUsername,
+    const resolvedHeader = cleanRequirementToken(
+      interpolateResearcherVariables(
+        reqs.requestHeader,
+        cachedConfig.researcherUsername,
+      ),
+      "header",
     );
     const colonIdx = resolvedHeader.indexOf(":");
     const headerName =
@@ -360,9 +366,12 @@ export const inspectInterceptedRequest = async (
   }
 
   if (reqs.userAgent !== undefined && reqs.userAgent.trim() !== "") {
-    const resolvedUa = interpolateResearcherVariables(
-      reqs.userAgent,
-      cachedConfig.researcherUsername,
+    const resolvedUa = cleanRequirementToken(
+      interpolateResearcherVariables(
+        reqs.userAgent,
+        cachedConfig.researcherUsername,
+      ),
+      "userAgent",
     );
     const uaValues = request.getHeader("User-Agent");
     const hasUa =

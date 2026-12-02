@@ -22,6 +22,55 @@ export const interpolateResearcherVariables = (
     .replace(/\{\s*intigriti[-_\s]?username\s*\}/gi, cleanUser);
 };
 
+export const cleanRequirementToken = (
+  raw: string,
+  kind: "userAgent" | "header",
+): string => {
+  let text = raw.trim();
+  if (text === "") {
+    return "";
+  }
+
+  if (kind === "userAgent") {
+    text = text.replace(/^user-agent\s*:\s*/i, "").trim();
+
+    const quotedMatch =
+      text.match(/["'`]([^"'`]+)["'`]/) ??
+      text.match(
+        /(?:add|append|include|use|set)\s+([^\s"'`]+)\s+(?:to|in|as)\s+(?:your\s+|the\s+)?user[- ]?agent/i,
+      );
+
+    if (
+      quotedMatch !== null &&
+      quotedMatch[1] !== undefined &&
+      /\b(?:add|append|include|set|your|user[- ]?agent)\b/i.test(text)
+    ) {
+      return quotedMatch[1].trim();
+    }
+
+    text = text
+      .replace(/^(?:please\s+)?(?:add|append|include|use|set)\s+/i, "")
+      .replace(/\s+(?:to|in|as)\s+(?:your\s+|the\s+)?user[- ]?agent.*$/i, "")
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
+
+    return text;
+  }
+
+  const quotedHeader = text.match(/["'`]([A-Za-z0-9_-]+\s*:\s*[^"'`]+)["'`]/);
+  if (quotedHeader !== null && quotedHeader[1] !== undefined) {
+    return quotedHeader[1].trim();
+  }
+
+  text = text
+    .replace(/^(?:please\s+)?(?:add|append|include|use|set)\s+/i, "")
+    .replace(/\s+(?:to|in|on)\s+(?:your\s+|all\s+|every\s+)?requests?.*$/i, "")
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .trim();
+
+  return text;
+};
+
 export const normalizeEndpointToGlob = (
   rawEndpoint: string,
   assetType?: string,
@@ -127,9 +176,9 @@ export const buildSecurityRequirements = (
     testingReq.requestHeader !== undefined &&
     testingReq.requestHeader.trim() !== ""
   ) {
-    const resolvedHeader = interpolateResearcherVariables(
-      testingReq.requestHeader,
-      username,
+    const resolvedHeader = cleanRequirementToken(
+      interpolateResearcherVariables(testingReq.requestHeader, username),
+      "header",
     );
     items.push({
       id: "req-custom-header",
@@ -146,9 +195,9 @@ export const buildSecurityRequirements = (
     testingReq.userAgent !== undefined &&
     testingReq.userAgent.trim() !== ""
   ) {
-    const resolvedUa = interpolateResearcherVariables(
-      testingReq.userAgent,
-      username,
+    const resolvedUa = cleanRequirementToken(
+      interpolateResearcherVariables(testingReq.userAgent, username),
+      "userAgent",
     );
     items.push({
       id: "req-user-agent",
