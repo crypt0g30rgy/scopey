@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
 
 env:
-  NODE_VERSION: 20
-  PNPM_VERSION: 9
+  NODE_VERSION: 24
+  PNPM_VERSION: 10
 
 jobs:
   release:
@@ -23,15 +23,15 @@ jobs:
           fi
 
       - name: Checkout project
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v7
         with:
           version: ${{ env.PNPM_VERSION }}
           run_install: true
